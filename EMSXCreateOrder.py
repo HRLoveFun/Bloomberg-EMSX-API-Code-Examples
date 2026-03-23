@@ -1,0 +1,209 @@
+# EMSXCreateOrder.py
+
+import blpapi
+import sys
+
+# for additional DEBUG logging
+#os.environ['BLPAPI_LOGLEVEL'] = 'DEBUG'
+
+SESSION_STARTED         = blpapi.Name("SessionStarted")
+SESSION_STARTUP_FAILURE = blpapi.Name("SessionStartupFailure")
+SERVICE_OPENED          = blpapi.Name("ServiceOpened")
+SERVICE_OPEN_FAILURE    = blpapi.Name("ServiceOpenFailure")
+ERROR_INFO              = blpapi.Name("ErrorInfo")
+CREATE_ORDER            = blpapi.Name("CreateOrder")
+
+d_service="//blp/emapisvc_beta"
+d_host="localhost"
+d_port=8194
+bEnd=False
+
+class SessionEventHandler():
+
+    def processEvent(self, event, session):
+        try:
+            if event.eventType() == blpapi.Event.SESSION_STATUS:
+                self.processSessionStatusEvent(event,session)
+            
+            elif event.eventType() == blpapi.Event.SERVICE_STATUS:
+                self.processServiceStatusEvent(event,session)
+
+            elif event.eventType() == blpapi.Event.RESPONSE:
+                self.processResponseEvent(event)
+            
+            else:
+                self.processMiscEvents(event)
+                
+        except:
+            print ("Exception:  %s" % sys.exc_info()[0])
+            
+        return False
+
+
+    def processSessionStatusEvent(self,event,session):  
+        print ("Processing SESSION_STATUS event")
+
+        for msg in event:
+
+            #print(msg)
+
+            if msg.messageType() == SESSION_STARTED:
+                print ("Session started...")
+                session.openServiceAsync(d_service)
+                
+            elif msg.messageType() == SESSION_STARTUP_FAILURE:
+                print("Error: Session startup failed", file=sys.stderr)
+                
+            else:
+                print (msg)
+                
+
+    def processServiceStatusEvent(self,event,session):
+        print ("Processing SERVICE_STATUS event")
+        
+        for msg in event:
+            
+            #print("MESSAGE: ", msg)
+
+            if msg.messageType() == SERVICE_OPENED:
+                print ("Service opened...")
+
+                service = session.getService(d_service)
+    
+                request = service.createRequest("CreateOrder")
+
+                # The fields below are mandatory
+                request.set("EMSX_TICKER", "MSFT US Equity")
+                request.set("EMSX_AMOUNT", 7000)
+                request.set("EMSX_ORDER_TYPE", "MKT")
+                request.set("EMSX_TIF", "DAY")
+                request.set("EMSX_HAND_INSTRUCTION", "ANY")
+                request.set("EMSX_SIDE", "BUY")
+
+            
+                # The fields below are optional
+                #request.set("EMSX_ACCOUNT","TestAccount")
+                #request.set("EMSX_BASKET_NAME", "HedgingBasket")
+                #request.set("EMSX_BROKER", "BMTB")
+                #request.set("EMSX_CFD_FLAG", "1")
+                #request.set("EMSX_CLEARING_ACCOUNT", "ClrAccName")
+                #request.set("EMSX_CLEARING_FIRM", "FirmName")
+                #request.set("EMSX_CUSTOM_NOTE1", "Note1")
+                #request.set("EMSX_CUSTOM_NOTE2", "Note2")
+                #request.set("EMSX_CUSTOM_NOTE3", "Note3")
+                #request.set("EMSX_CUSTOM_NOTE4", "Note4")
+                #request.set("EMSX_CUSTOM_NOTE5", "Note5")
+                #request.set("EMSX_EXCHANGE_DESTINATION", "ExchDest")
+                #request.set("EMSX_EXEC_INSTRUCTION", "Drop down values from EMSX Ticket")
+                #request.set("EMSX_GET_WARNINGS", "0")
+                #request.set("EMSX_GTD_DATE", "20170105")
+                #request.set("EMSX_INVESTOR_ID", "BCAN1234")
+                #request.set("EMSX_LIMIT_PRICE", 135.20)
+                #request.set("EMSX_LOCATE_BROKER", "BMTB")
+                #request.set("EMSX_LOCATE_ID", "SomeID")
+                #request.set("EMSX_LOCATE_REQ", "Y")
+                #request.set("EMSX_NOTES", "Some notes")
+                #request.set("EMSX_ODD_LOT", "0")
+                #request.set("EMSX_ORDER_ORIGIN", "")
+                #request.set("EMSX_ORDER_REF_ID", "UniqueID112")
+                #request.set("EMSX_P_A", "P")
+                #request.set("EMSX_RELEASE_TIME", 30000)
+                #request.set("EMSX_REQUEST_SEQ", 1001)
+                #request.set("EMSX_SETTLE_CURRENCY", "USD")
+                #request.set("EMSX_SETTLE_DATE", 20170106)
+                #request.set("EMSX_SETTLE_TYPE", "T+2")
+                #request.set("EMSX_STOP_PRICE", 123.5)
+                #request.set("EMSX_BLOCK_ID", "09876543-22")
+                            
+                print ("Request: %s" % request.toString())
+                    
+                self.requestID = blpapi.CorrelationId()
+                
+                session.sendRequest(request,correlationId=self.requestID )
+                            
+            elif msg.messageType() == SERVICE_OPEN_FAILURE:
+                print("Error: Service failed to open", file=sys.stderr)
+                
+    def processResponseEvent(self, event):
+        print ("Processing RESPONSE event")
+        
+        for msg in event:
+            
+            print ("MESSAGE: %s" % msg.toString())
+            print ("CORRELATION ID: %d" % msg.correlationIds()[0].value())
+
+
+            if msg.correlationIds()[0].value() == self.requestID.value():
+                print ("MESSAGE TYPE: %s" % msg.messageType())
+                
+                if msg.messageType() == ERROR_INFO:
+                    errorCode = msg.getElementAsInteger("ERROR_CODE")
+                    errorMessage = msg.getElementAsString("ERROR_MESSAGE")
+                    print ("ERROR CODE: %d\tERROR MESSAGE: %s" % (errorCode,errorMessage))
+                elif msg.messageType() == CREATE_ORDER:
+                    emsx_sequence = msg.getElementAsInteger("EMSX_SEQUENCE")
+                    message = msg.getElementAsString("MESSAGE")
+                    print ("EMSX_SEQUENCE: %d\tMESSAGE: %s" % (emsx_sequence,message))
+
+                global bEnd
+                bEnd = True
+                
+    def processMiscEvents(self, event):
+        
+        print ("Processing " + event.eventType() + " event")
+        
+        for msg in event:
+
+            print ("MESSAGE: %s" % (msg.tostring()))
+
+
+def main():
+    
+    sessionOptions = blpapi.SessionOptions()
+    sessionOptions.setServerHost(d_host)
+    sessionOptions.setServerPort(d_port)
+
+    print ("Connecting to %s:%d" % (d_host,d_port))
+
+    eventHandler = SessionEventHandler()
+
+    session = blpapi.Session(sessionOptions, eventHandler.processEvent)
+
+    if not session.startAsync():
+        print ("Failed to start session.")
+        return
+    
+    global bEnd
+    while bEnd==False:
+        pass
+    
+    session.stop()
+    
+if __name__ == "__main__":
+    print ("Bloomberg - EMSX API Example - CreateOrder")
+    try:
+        main()
+    except KeyboardInterrupt:
+        print ("Ctrl+C pressed. Stopping...")
+
+
+__copyright__ = """
+Copyright 2024. Bloomberg Finance L.P.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to
+deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:  The above
+copyright notice and this permission notice shall be included in all copies
+or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+"""
